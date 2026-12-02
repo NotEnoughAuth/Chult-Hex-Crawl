@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomb of Annihilation — Chult Hex Crawl</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="toolbar">
+    <div class="title">
+      <h1>Chult Hex Crawl</h1>
+      <span id="stats">Revealed: 0</span>
+    </div>
+
+    <div class="controls">
+      <div class="zoom-group">
+        <button id="zoom-out" title="Zoom Out (-)">−</button>
+        <span id="zoom-label">100%</span>
+        <button id="zoom-in" title="Zoom In (+)">+</button>
+        <button id="zoom-reset" title="Reset Zoom">Reset</button>
+      </div>
+      <button id="toggle-grid" title="Toggle hex outlines">Grid: ON</button>
+      <button id="toggle-calibrate" title="Adjust hex alignment">Calibrate Grid</button>
+      <button id="reveal-all">Reveal All</button>
+      <button id="hide-all">Hide All</button>
+      <button id="export-btn">Export JSON</button>
+      <label class="file-btn">
+        Import JSON
+        <input type="file" id="import-input" accept=".json" hidden />
+      </label>
+    </div>
+  </header>
+
+  <div id="calibration-panel" class="calibration hidden">
+    <button id="two-point-btn">2-Click Vertical Align (30 Rows)</button>
+    <span id="cal-hint" style="color: #d4af37;">Click to measure vertically across 30 hexes</span>
+    <label>Radius: <input type="number" id="cal-radius" step="0.05" /></label>
+    <label>Offset X: <input type="number" id="cal-offsetX" step="0.5" /></label>
+    <label>Offset Y: <input type="number" id="cal-offsetY" step="0.5" /></label>
+    <button id="save-cal">Apply</button>
+  </div>
+
+  <main class="map-viewport" id="viewport">
+    <div class="map-container" id="map-container">
+      <img src="chult.jpg" id="map-image" alt="Map of Chult" draggable="false" />
+      <canvas id="hex-canvas"></canvas>
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
