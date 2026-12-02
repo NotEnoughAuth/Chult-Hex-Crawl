@@ -124,7 +124,7 @@ function render() {
     if (!isRevealed) {
       const isCalibrating =
         calMode > 0 || !document.getElementById("calibration-panel").classList.contains("hidden");
-      ctx.fillStyle = isCalibrating ? "rgba(18, 22, 26, 0.45)" : "rgba(18, 22, 26, 0.96)";
+      ctx.fillStyle = isCalibrating ? "rgba(18, 22, 26, 0.45)" : "rgb(96, 96, 96)";
       ctx.fill();
     }
 
