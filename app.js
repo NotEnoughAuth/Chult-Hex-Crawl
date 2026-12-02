@@ -1,6 +1,7 @@
-const STORAGE_KEY = "chult_hex_progress_v3";
-const CAL_KEY = "chult_hex_calibration_v3";
-const CALIBRATION_ROWS = 30; // Long vertical span prevents drift across the map
+const STORAGE_KEY = "chult_hex_progress_v5";
+const CAL_KEY = "chult_hex_calibration_v5";
+const CAL_ROWS = 20;
+const CAL_COLS = 20;
 
 const img = document.getElementById("map-image");
 const canvas = document.getElementById("hex-canvas");
@@ -18,26 +19,31 @@ let hexCenters = [];
 let isDragging = false;
 let dragAction = null;
 
+const DEFAULT_CONFIG = {
+  radiusX: 10.654,
+  radiusY: 10.682,
+  offsetX: 25.4,
+  offsetY: 26.15,
+};
+
 // Zoom State
 let zoom = 1.0;
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 3.5;
 
-// 2-Point Calibration State
-let calMode = 0; // 0 = off, 1 = waiting for top hex, 2 = waiting for bottom hex
-let pointA = null;
+// 3-Click Calibration State
+let calStep = 0;
+let pointCenter = null;
+let pointDown = null;
+let measuredRadiusY = null;
 
 img.onload = () => {
-  // Keep internal canvas resolution fixed to the raw image pixels
   canvas.width = img.naturalWidth;
   canvas.height = img.naturalHeight;
 
+  // Use saved localStorage calibration if present; otherwise use hardcoded defaults
   if (!config) {
-    config = {
-      radius: parseFloat((canvas.width * 0.0138).toFixed(2)),
-      offsetX: parseFloat((canvas.width * 0.033).toFixed(2)),
-      offsetY: parseFloat((canvas.height * 0.025).toFixed(2)),
-    };
+    config = { ...DEFAULT_CONFIG };
   }
 
   applyZoom();
@@ -48,7 +54,6 @@ img.onload = () => {
 
 if (img.complete) img.onload();
 
-// Zoom Handling (scales container display size while preserving exact pixel coordinates)
 function applyZoom() {
   if (!img.naturalWidth || !img.naturalHeight) return;
   container.style.width = `${img.naturalWidth * zoom}px`;
@@ -65,27 +70,32 @@ document.getElementById("zoom-in").addEventListener("click", () => setZoom(zoom 
 document.getElementById("zoom-out").addEventListener("click", () => setZoom(zoom - 0.25));
 document.getElementById("zoom-reset").addEventListener("click", () => setZoom(1.0));
 
-// Ctrl + Mouse Wheel (or Trackpad Pinch) to Zoom
-viewport.addEventListener("wheel", (e) => {
-  if (e.ctrlKey || e.metaKey) {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.15 : -0.15;
-    setZoom(zoom + delta);
-  }
-}, { passive: false });
+viewport.addEventListener(
+  "wheel",
+  (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      setZoom(zoom + delta);
+    }
+  },
+  { passive: false }
+);
 
 function syncCalibrationInputs() {
-  document.getElementById("cal-radius").value = config.radius;
+  document.getElementById("cal-radiusX").value = config.radiusX;
+  document.getElementById("cal-radiusY").value = config.radiusY;
   document.getElementById("cal-offsetX").value = config.offsetX;
   document.getElementById("cal-offsetY").value = config.offsetY;
 }
 
-// Flat-Topped Odd-Q Hex Grid
+// Flat-Topped Odd-Q Hex Grid with decoupled X and Y scaling
 function buildHexGrid() {
   hexCenters = [];
-  const r = config.radius;
-  const horizSpacing = 1.5 * r;
-  const vertSpacing = Math.sqrt(3) * r;
+  const rx = config.radiusX;
+  const ry = config.radiusY;
+  const horizSpacing = 1.5 * rx;
+  const vertSpacing = Math.sqrt(3) * ry;
 
   const cols = Math.ceil((canvas.width - config.offsetX) / horizSpacing) + 2;
   const rows = Math.ceil((canvas.height - config.offsetY) / vertSpacing) + 2;
@@ -95,19 +105,19 @@ function buildHexGrid() {
       const cx = config.offsetX + col * horizSpacing;
       const cy = config.offsetY + row * vertSpacing + (col % 2 === 1 ? vertSpacing / 2 : 0);
 
-      if (cx >= -r && cx <= canvas.width + r && cy >= -r && cy <= canvas.height + r) {
+      if (cx >= -rx && cx <= canvas.width + rx && cy >= -ry && cy <= canvas.height + ry) {
         hexCenters.push({ id: `${col},${row}`, col, row, cx, cy });
       }
     }
   }
 }
 
-function drawHexPath(cx, cy, r) {
+function drawHexPath(cx, cy, rx, ry) {
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
     const angle = (Math.PI / 3) * i;
-    const x = cx + r * Math.cos(angle);
-    const y = cy + r * Math.sin(angle);
+    const x = cx + rx * Math.cos(angle);
+    const y = cy + ry * Math.sin(angle);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
@@ -117,14 +127,15 @@ function drawHexPath(cx, cy, r) {
 function render() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+  const isCalibrating =
+    calStep > 0 || !document.getElementById("calibration-panel").classList.contains("hidden");
+
   for (const hex of hexCenters) {
     const isRevealed = revealedHexes.has(hex.id);
-    drawHexPath(hex.cx, hex.cy, config.radius);
+    drawHexPath(hex.cx, hex.cy, config.radiusX, config.radiusY);
 
     if (!isRevealed) {
-      const isCalibrating =
-        calMode > 0 || !document.getElementById("calibration-panel").classList.contains("hidden");
-      ctx.fillStyle = isCalibrating ? "rgba(18, 22, 26, 0.45)" : "rgb(96, 96, 96)";
+      ctx.fillStyle = isCalibrating ? "rgba(18, 22, 26, 0.45)" : "rgba(18, 22, 26, 0.96)";
       ctx.fill();
     }
 
@@ -135,20 +146,34 @@ function render() {
     }
   }
 
-  // Visual guide for Step 1 click
-  if (pointA) {
-    ctx.strokeStyle = "#ff4d4d";
+  if (pointCenter) {
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(pointA.x, pointA.y);
-    ctx.lineTo(pointA.x, canvas.height);
     ctx.setLineDash([4, 4]);
+
+    ctx.strokeStyle = "#ff4d4d";
+    ctx.beginPath();
+    ctx.moveTo(pointCenter.x, pointCenter.y);
+    ctx.lineTo(pointCenter.x, canvas.height);
     ctx.stroke();
+
+    ctx.strokeStyle = "#4da6ff";
+    ctx.beginPath();
+    ctx.moveTo(pointCenter.x, pointCenter.y);
+    ctx.lineTo(canvas.width, pointCenter.y);
+    ctx.stroke();
+
     ctx.setLineDash([]);
 
     ctx.fillStyle = "#ff4d4d";
     ctx.beginPath();
-    ctx.arc(pointA.x, pointA.y, 4, 0, Math.PI * 2);
+    ctx.arc(pointCenter.x, pointCenter.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (pointDown) {
+    ctx.fillStyle = "#ffa64d";
+    ctx.beginPath();
+    ctx.arc(pointDown.x, pointDown.y, 4.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -161,18 +186,21 @@ function saveProgress() {
 
 function getHexAtPoint(x, y) {
   let closest = null;
-  let minDist = config.radius;
+  let minNormDist = 1.0;
+
   for (const hex of hexCenters) {
-    const dist = Math.hypot(hex.cx - x, hex.cy - y);
-    if (dist <= minDist) {
-      minDist = dist;
+    // Normalized elliptical distance handles stretched hexes cleanly
+    const nx = (hex.cx - x) / config.radiusX;
+    const ny = (hex.cy - y) / config.radiusY;
+    const normDist = Math.hypot(nx, ny);
+    if (normDist <= minNormDist) {
+      minNormDist = normDist;
       closest = hex;
     }
   }
   return closest;
 }
 
-// Automatically accounts for zoom level via getBoundingClientRect()
 function getCanvasCoords(e) {
   const rect = canvas.getBoundingClientRect();
   return {
@@ -181,48 +209,73 @@ function getCanvasCoords(e) {
   };
 }
 
-// Vertical 2-Point Calibration + Fog Painting
+// 3-Click Calibration + Fog Painting
 canvas.addEventListener("mousedown", (e) => {
   const coords = getCanvasCoords(e);
 
-  if (calMode === 1) {
-    pointA = coords;
-    calMode = 2;
-    calHint.textContent = `Step 2: Follow the red vertical line straight DOWN and click the hex ${CALIBRATION_ROWS} rows below.`;
+  if (calStep === 1) {
+    pointCenter = coords;
+    pointDown = null;
+    measuredRadiusY = null;
+    calStep = 2;
+    calHint.textContent = `Click 2/3: Follow the red line straight DOWN ${CAL_ROWS} rows (e.g. row 10 -> 30) and click that hex center.`;
     render();
     return;
   }
 
-  if (calMode === 2) {
-    const dy = coords.y - pointA.y;
-    if (dy <= 20) {
-      calHint.textContent = "Please click a hex BELOW your first click.";
+  if (calStep === 2) {
+    const dy = coords.y - pointCenter.y;
+    if (dy <= 10) {
+      calHint.textContent = `Please click a hex BELOW your first click (${CAL_ROWS} rows down).`;
       return;
     }
 
-    const vertSpacing = dy / CALIBRATION_ROWS; // 30 rows straight down
-    const newRadius = vertSpacing / Math.sqrt(3);
-    const horizSpacing = 1.5 * newRadius;
+    pointDown = coords;
+    const vertSpacing = dy / CAL_ROWS;
+    measuredRadiusY = vertSpacing / Math.sqrt(3);
+    calStep = 3;
+    calHint.textContent = `Click 3/3: Follow the blue line ${CAL_COLS} columns RIGHT from your FIRST hex (e.g. col 04 -> 24) and click its center.`;
+    render();
+    return;
+  }
 
-    // Average X between top and bottom clicks for extra horizontal centering accuracy
-    const avgX = (pointA.x + coords.x) / 2;
-    const approxCol = Math.round(avgX / horizSpacing);
-    const colShift = approxCol % 2 === 1 ? vertSpacing / 2 : 0;
+  if (calStep === 3) {
+    const dx = coords.x - pointCenter.x;
+    if (Math.abs(dx) <= 10) {
+      calHint.textContent = `Please click a hex ${CAL_COLS} columns to the RIGHT of your first click.`;
+      return;
+    }
 
-    const offsetX = ((avgX % horizSpacing) + horizSpacing) % horizSpacing;
-    const offsetY = (((pointA.y - colShift) % vertSpacing) + vertSpacing) % vertSpacing;
+    const horizSpacing = Math.abs(dx) / CAL_COLS;
+    const measuredRadiusX = horizSpacing / 1.5;
+
+    const finalRadiusX = measuredRadiusX;
+    const finalRadiusY = measuredRadiusY || measuredRadiusX;
+
+    const finalHoriz = 1.5 * finalRadiusX;
+    const finalVert = Math.sqrt(3) * finalRadiusY;
+
+    const approxCol = Math.round(pointCenter.x / finalHoriz);
+    const colShift = approxCol % 2 === 1 ? finalVert / 2 : 0;
+
+    const offsetX = ((pointCenter.x % finalHoriz) + finalHoriz) % finalHoriz;
+    const offsetY = (((pointCenter.y - colShift) % finalVert) + finalVert) % finalVert;
 
     config = {
-      radius: parseFloat(newRadius.toFixed(3)),
+      radiusX: parseFloat(finalRadiusX.toFixed(4)),
+      radiusY: parseFloat(finalRadiusY.toFixed(4)),
       offsetX: parseFloat(offsetX.toFixed(2)),
       offsetY: parseFloat(offsetY.toFixed(2)),
     };
 
     localStorage.setItem(CAL_KEY, JSON.stringify(config));
     syncCalibrationInputs();
-    calMode = 0;
-    pointA = null;
-    calHint.textContent = "Aligned across 30 rows! Close Calibrate Grid when ready.";
+
+    calStep = 0;
+    pointCenter = null;
+    pointDown = null;
+    measuredRadiusY = null;
+    calHint.textContent = "Calibrated Radius X, Radius Y, and Offsets! Use Radius Y +/- 0.01 for tiny top-to-bottom tweaks.";
     buildHexGrid();
     render();
     return;
@@ -237,7 +290,7 @@ canvas.addEventListener("mousedown", (e) => {
 });
 
 canvas.addEventListener("mousemove", (e) => {
-  if (!isDragging || calMode > 0) return;
+  if (!isDragging || calStep > 0) return;
   const { x, y } = getCanvasCoords(e);
   const hex = getHexAtPoint(x, y);
   if (hex) applyHexAction(hex);
@@ -281,20 +334,25 @@ document.getElementById("hide-all").addEventListener("click", () => {
 
 document.getElementById("toggle-calibrate").addEventListener("click", () => {
   document.getElementById("calibration-panel").classList.toggle("hidden");
-  calMode = 0;
-  pointA = null;
+  calStep = 0;
+  pointCenter = null;
+  pointDown = null;
+  measuredRadiusY = null;
   render();
 });
 
-document.getElementById("two-point-btn").addEventListener("click", () => {
-  calMode = 1;
-  pointA = null;
-  calHint.textContent = "Step 1: Zoom in (+), then click the exact center of a hex near the TOP of the map.";
+document.getElementById("three-point-btn").addEventListener("click", () => {
+  calStep = 1;
+  pointCenter = null;
+  pointDown = null;
+  measuredRadiusY = null;
+  calHint.textContent = "Click 1/3: Click the center of a printed hex (use its 4-digit XXYY label to count easily!).";
   render();
 });
 
 document.getElementById("save-cal").addEventListener("click", () => {
-  config.radius = parseFloat(document.getElementById("cal-radius").value);
+  config.radiusX = parseFloat(document.getElementById("cal-radiusX").value);
+  config.radiusY = parseFloat(document.getElementById("cal-radiusY").value);
   config.offsetX = parseFloat(document.getElementById("cal-offsetX").value);
   config.offsetY = parseFloat(document.getElementById("cal-offsetY").value);
   localStorage.setItem(CAL_KEY, JSON.stringify(config));
