@@ -20,10 +20,10 @@ let isDragging = false;
 let dragAction = null;
 
 const DEFAULT_CONFIG = {
-  radiusX: 10.654,
-  radiusY: 10.682,
-  offsetX: 25.4,
-  offsetY: 26.15,
+  radiusX: 38.33,
+  radiusY: 38.55,
+  offsetX: 24.62,
+  offsetY: 60.58,
 };
 
 // Zoom State
